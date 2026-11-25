@@ -120,9 +120,11 @@ export function todayView(root, params) {
       setMode('lesson');
       const ids = introduceProverbs(dayRec);
       const d = dayRec;
-      const list = getProverbs().slice(d.proverbsFrom, store.state.proverbsIntroduced);
+      const list = getProverbs().slice(d.proverbsFrom, d.proverbsTo ?? Math.min(store.state.proverbsIntroduced, d.proverbsFrom + 3));
       if (!list.length) {
-        main.replaceChildren(h('div', { class: 'card done-card' }, h('p', {}, 'Tu as découvert les 150 proverbes ! Ils reviennent maintenant en révision.'),
+        const all = store.state.proverbsIntroduced >= getProverbs().length;
+        main.replaceChildren(h('div', { class: 'card done-card' }, h('p', {}, all ? 'Tu as découvert les 150 proverbes ! Ils reviennent maintenant en révision.'
+          : 'Tes 3 proverbes du jour sont déjà découverts. Les suivants arrivent demain.'),
           h('button', { class: 'btn primary', onclick: () => complete(i) }, 'Continuer', icon('arrow', 18))));
         return;
       }

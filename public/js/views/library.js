@@ -3,7 +3,7 @@ import { h, icon, rich, speakBtn, setMode, anchorNav, pageHeading, staleCheck } 
 import { store } from '../store.js';
 import { BOOKS, bookByKey, unitList, availableCount, loadUnit, unitMeta, getProverbs, cardIds, exerciseIds, cardData } from '../content.js';
 import { renderLesson, runExercises, runCards, lessonAnchors } from '../components.js';
-import { markLessonDone, markUnitExercises } from '../session.js';
+import { markLessonDone, markUnitExercises, capCards } from '../session.js';
 import { MASTERED_DAYS } from '../srs.js';
 
 export function libraryView(root, params) {
@@ -83,7 +83,7 @@ function proverbsView(root) {
   search.addEventListener('input', () => { draw(); drawNav(); });
   root.replaceChildren(h('a', { class: 'back', href: '#/library' }, icon('back', 16), 'Bibliothèque'),
     h('h1', { class: 'page-title' }, '150 Common English Proverbs'),
-    h('p', { class: 'muted' }, `La séance du jour en introduit ${store.state.settings.newProverbsPerDay} par jour (réglable). ${store.state.proverbsIntroduced} déjà découverts.`),
+    h('p', { class: 'muted' }, `La séance du jour en introduit ${Math.min(3, store.state.settings.newProverbsPerDay)} par jour (3 au plus). ${store.state.proverbsIntroduced} déjà découverts.`),
     search, navHolder, grid);
   draw();
   drawNav();
@@ -126,7 +126,7 @@ export async function unitView(root, params) {
     root.replaceChildren(h('div', { class: 'runner-page' }, back, holder));
     await markLessonDone(uid);
     if (stale()) return;
-    return runCards(holder, cardIds(uid, unit), { title: `Cartes — ${meta.title}`, subtitle: 'Révision libre de l’unité', onFinish: () => { location.hash = `#/unit/${uid}`; } });
+    return runCards(holder, capCards(cardIds(uid, unit)), { title: `Cartes — ${meta.title}`, subtitle: 'Révision libre de l’unité', onFinish: () => { location.hash = `#/unit/${uid}`; } });
   }
 
   setMode('lesson');

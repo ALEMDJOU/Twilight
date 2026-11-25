@@ -78,7 +78,7 @@ export function dashboardView(root) {
   const acc = week.right + week.wrong ? Math.round((week.right / (week.right + week.wrong)) * 100) : null;
   const kpis = h('section', { class: 'kpis' },
     kpi('flame', st, st > 1 ? 'jours de suite' : 'jour de suite', 'amber'),
-    kpi('cards', due.cards, 'cartes à revoir'),
+    kpi('cards', due.cards, 'cartes aujourd’hui (max 30)'),
     kpi('star', mastered, 'cartes maîtrisées', 'amber'),
     kpi('check', acc, 'réussite sur 7 jours', '', ' %'));
 

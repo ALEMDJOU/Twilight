@@ -9,9 +9,15 @@ export const SPLIT = { cards: 0.4, exercise: 0.4, lesson: 0.2 };
 // Durées moyennes estimées, servent à doser la séance.
 const SEC_PER_CARD = 12, SEC_PER_EXERCISE = 45, MIN_PER_LESSON = 9;
 // Exercices d'une unité (médiane des livres) quand l'unité n'est pas encore chargée.
-const EX_PER_UNIT = 22, CARDS_PER_UNIT = 17;
-// Nouvelles cartes par jour au maximum : reconnaissance (c:) et production (r:) comptées à part.
-const NEW_CARDS = 20, NEW_PROD = 10;
+const EX_PER_UNIT = 22;
+// Plafonds par jour du calendrier (séances passées reprises comprises) :
+//   3 proverbes au plus ; 30 cartes au plus, toutes séances confondues (révisions, nouvelles, proverbes) :
+//   15 anglais → français (c:) et 15 français → anglais (r:).
+export const MAX_PROVERBS_DAY = 3;
+export const CARDS_PER_SIDE = 15;
+const NEW_MIN = 5; // places gardées pour les nouvelles cartes de chaque sens, pour continuer à avancer
+export const proverbsPerDay = () => Math.max(0, Math.min(MAX_PROVERBS_DAY, Number(store.state.settings.newProverbsPerDay) || 0));
+const bookOf = uid => unitMeta(uid)?.book?.key;
 
 export function budgets() {
   const m = store.state.settings.minutesPerDay;
@@ -43,19 +49,22 @@ function reservedUnits() {
   return out;
 }
 
-// Choisit les nouvelles unités du jour en alternant grammaire et vocabulaire (apprentissage entrelacé).
-function pickUnits(count) {
+// Livres actifs : chaque séance quotidienne contient une unité de chacun d'eux.
+// Vocabulaire avancé : en parallèle, ou à la place de l'intermédiaire quand celui-ci est terminé.
+export function activeBooks() {
+  const books = ['grammar', 'vocab_int', 'collocations', 'idioms', 'idioms_pv'];
+  if (store.state.settings.vocabTrack === 'parallel') books.splice(2, 0, 'vocab_adv');
+  else if (!nextUnit('vocab_int')) books[1] = 'vocab_adv';
+  return books;
+}
+
+// Une unité (la suivante non étudiée) de chaque livre actif ; un livre terminé est simplement sauté.
+function pickUnits(exclude = []) {
+  const ex = [...exclude, ...reservedUnits()];
   const picked = [];
-  const reserved = reservedUnits();
-  let v = 0;
-  for (let i = 0; i < count; i++) {
-    const wantGrammar = i % 2 === 0;
-    const ex = [...picked, ...reserved];
-    let u = wantGrammar ? nextUnit('grammar', ex) : nextUnit(vocabBook(v++), ex);
-    if (!u && !wantGrammar) u = nextUnit('vocab_int', ex) || nextUnit('collocations', ex) || nextUnit('idioms', ex) || nextUnit('idioms_pv', ex) || nextUnit('vocab_adv', ex);
-    if (!u) u = nextUnit('grammar', ex) || nextUnit('vocab_int', ex) || nextUnit('collocations', ex) || nextUnit('idioms', ex) || nextUnit('idioms_pv', ex) || nextUnit('vocab_adv', ex);
-    if (!u) break;
-    picked.push(u.id);
+  for (const b of activeBooks()) {
+    const u = nextUnit(b, [...ex, ...picked]);
+    if (u) picked.push(u.id);
   }
   return picked;
 }
@@ -77,37 +86,26 @@ function reviewRoom(n, unitEx) {
   return Math.max(8, Math.round((b.exercise + free - unitEx * SEC_PER_EXERCISE) / SEC_PER_EXERCISE));
 }
 
-// Nouvelles unités du jour selon le retard. La n-ième unité n'est ajoutée que si les exercices dus tiennent
-// dans la révision avec n − 1 unités (au pire un jour de décalage) : 2 sans retard, 1 si retard modéré, 0 sinon.
-// Idem si la file de nouvelles cartes déborde ou si les cartes en retard dépassent une séance.
-function unitsToday(max) {
-  const dueX = dueIds(['x:']).length;
-  const due = dueIds(CARD_PREFIX);
-  const fresh = due.filter(isNew);
-  const queue = fresh.filter(id => id.startsWith('c:')).length;
-  const late = due.length - fresh.length;
-  const cardRoom = Math.round(budgets().cards / SEC_PER_CARD);
-  let n = max;
-  while (n > 0 && (dueX > reviewRoom(n - 1, (n - 1) * EX_PER_UNIT) || queue + n * CARDS_PER_UNIT > 2 * NEW_CARDS || late > cardRoom)) n--;
-  return n;
-}
+const unitSteps = uid => [{ type: 'lesson', uid, done: false }, { type: 'unit-ex', uid, done: false }];
 
 export function getPlan() {
   const d = today();
-  const b = budgets();
-  const nUnits = unitsToday(Math.max(1, Math.round(b.lesson / 60 / MIN_PER_LESSON)));
-  if (d.plan && d.plan.minutes === store.state.settings.minutesPerDay) {
-    // Recalcule si de nouvelles unités sont arrivées et qu'aucune leçon du jour n'a commencé.
-    const started = d.plan.steps.some(s => s.done && s.type !== 'warmup');
-    if (started || d.plan.units.length >= nUnits || pickUnits(nUnits).length <= d.plan.units.length) return withListening(d.plan);
+  if (d.plan?.units) {
+    const plan = d.plan;
+    // Séance déjà créée : on ajoute les livres qui manquent (sans toucher aux étapes faites).
+    const have = new Set(plan.units.map(bookOf));
+    const missing = pickUnits(plan.units).filter(uid => !have.has(bookOf(uid)));
+    if (missing.length && !plan.steps.every(st => st.done)) {
+      const at = plan.steps.findIndex(st => st.type === 'review-ex');
+      plan.steps.splice(at < 0 ? plan.steps.length : at, 0, ...missing.flatMap(unitSteps));
+      plan.units.push(...missing);
+      store.save();
+    }
+    return withListening(plan);
   }
   const warmDone = d.plan?.steps?.[0]?.done || false;
-  const units = pickUnits(nUnits);
-  const steps = [{ type: 'warmup', done: warmDone }];
-  for (const uid of units) {
-    steps.push({ type: 'lesson', uid, done: false });
-    steps.push({ type: 'unit-ex', uid, done: false });
-  }
+  const units = pickUnits();
+  const steps = [{ type: 'warmup', done: warmDone }, ...units.flatMap(unitSteps)];
   steps.push({ type: 'review-ex', done: false });
   steps.push({ type: 'listening', done: false });
   steps.push({ type: 'stress', done: false });
@@ -144,7 +142,7 @@ export function stepInfo(step) {
     case 'review-ex': return { title: 'Révision mélangée', desc: 'Exercices des unités passées, mélangés pour mieux retenir.', method: 'exercise', icon: 'target' };
     case 'listening': return { title: 'Écoute et prononciation', desc: 'Dictées, compréhension et phrases à répéter à voix haute.', method: 'exercise', icon: 'sound' };
     case 'stress': return { title: 'Accent tonique', desc: 'Choisis la syllabe à accentuer dans 10 mots.', method: 'exercise', icon: 'sound' };
-    case 'proverbs': return { title: 'Proverbes du jour', desc: `${store.state.settings.newProverbsPerDay} nouveaux proverbes à découvrir.`, method: 'cards', icon: 'quote' };
+    case 'proverbs': return { title: 'Proverbes du jour', desc: `${proverbsPerDay()} nouveaux proverbes à découvrir (au plus ${MAX_PROVERBS_DAY} par jour).`, method: 'cards', icon: 'quote' };
     case 'cards': return { title: 'Flashcards', desc: 'Nouvelles cartes des leçons du jour et révisions restantes.', method: 'cards', icon: 'cards' };
   }
   return { title: step.type, desc: '', method: 'lesson', icon: 'book' };
@@ -171,9 +169,41 @@ export function markUnitExercises(uid, right, total) {
 const CARD_PREFIX = ['c:', 'r:'];
 const isNew = id => (store.state.items[id]?.reps ?? 0) === 0 && !(store.state.items[id]?.last);
 
+// Plafond quotidien des cartes, quelle que soit la séance (du jour, reprise, révisions libres, bibliothèque).
+// Les cartes déjà servies aujourd'hui restent permises (une carte ratée peut revenir) sans compter deux fois.
+// `ids` est rangé par priorité ; on renvoie au plus 15 cartes de chaque sens pour la journée.
+export function capCards(ids) {
+  const d = today();
+  const seen = (d.cardsDay ||= { c: [], r: [] });
+  const out = [];
+  for (const id of ids) {
+    const k = id.startsWith('r:') ? 'r' : id.startsWith('c:') ? 'c' : null;
+    if (!k) { out.push(id); continue; }
+    if (seen[k].includes(id)) { out.push(id); continue; }
+    if (seen[k].length >= CARDS_PER_SIDE) continue;
+    seen[k].push(id); out.push(id);
+  }
+  store.save();
+  return out;
+}
+// Places restantes aujourd'hui pour un sens de carte.
+export const cardsLeft = () => { const s = today().cardsDay || { c: [], r: [] }; return Math.max(0, CARDS_PER_SIDE - s.c.length) + Math.max(0, CARDS_PER_SIDE - s.r.length); };
+
+// Ordre de priorité d'un sens : révisions (erreurs récentes, plus en retard), en gardant NEW_MIN places pour du neuf.
+function prioritize(due, prefix) {
+  const reviews = due.filter(id => id.startsWith(prefix) && !isNew(id));
+  const fresh = due.filter(id => id.startsWith(prefix) && isNew(id));
+  const room = CARDS_PER_SIDE - Math.min(NEW_MIN, fresh.length);
+  const first = pickDue(reviews, room);
+  const kept = new Set(first);
+  return [...first, ...fresh, ...reviews.filter(id => !kept.has(id))];
+}
+
 export function warmupCards() {
-  const max = Math.round(budgets().cards / SEC_PER_CARD / 2);
-  return pickDue(dueIds(CARD_PREFIX).filter(id => !isNew(id)), max);
+  // Échauffement : seulement des révisions, au plus la moitié des places de chaque sens.
+  const due = dueIds(CARD_PREFIX).filter(id => !isNew(id));
+  const half = Math.ceil(CARDS_PER_SIDE / 2);
+  return capCards([...pickDue(due.filter(id => id.startsWith('c:')), half), ...pickDue(due.filter(id => id.startsWith('r:')), half)]);
 }
 
 export async function unitExercises(uid) {
@@ -203,47 +233,39 @@ function interleave(ids) {
   return out;
 }
 
+// Nouveaux proverbes de la séance `d`. Le plafond compte sur le jour réel : reprendre une séance passée
+// n'en ajoute pas si les 3 du jour sont déjà découverts.
 export function introduceProverbs(d = today()) {
-  const per = store.state.settings.newProverbsPerDay;
+  const real = today();
   if (d.proverbsFrom == null) {
+    const n = Math.max(0, Math.min(proverbsPerDay(), MAX_PROVERBS_DAY - (real.proverbsNew || 0)));
     d.proverbsFrom = store.state.proverbsIntroduced;
-    store.state.proverbsIntroduced = Math.min(getProverbs().length, d.proverbsFrom + per);
+    store.state.proverbsIntroduced = Math.min(getProverbs().length, d.proverbsFrom + n);
+    d.proverbsTo = store.state.proverbsIntroduced;
+    real.proverbsNew = (real.proverbsNew || 0) + (d.proverbsTo - d.proverbsFrom);
   }
+  // Anciennes séances (avant proverbsTo) : leurs proverbes sont ceux qui suivent proverbsFrom, plafonnés.
+  const to = d.proverbsTo ?? Math.min(store.state.proverbsIntroduced, d.proverbsFrom + MAX_PROVERBS_DAY);
   const ids = [];
-  for (let n = d.proverbsFrom + 1; n <= store.state.proverbsIntroduced; n++) {
+  for (let n = d.proverbsFrom + 1; n <= to; n++) {
     ids.push(`c:p:${n}`);
     addItem(`c:p:${n}`, 0);
     for (const x of proverbExerciseIds(n)) addItem(x, 2);
   }
   store.save();
-  return ids.filter(id => (store.state.items[id]?.due ?? 0) <= Date.now());
+  return capCards(ids.filter(id => (store.state.items[id]?.due ?? 0) <= Date.now()));
 }
 
 export function remainingCards() {
-  const max = Math.round(budgets().cards / SEC_PER_CARD);
   const due = dueIds(CARD_PREFIX);
-  // Révisions d'abord ; nouvelles cartes plafonnées par jour (le plafond tient sur toutes les étapes du jour).
-  const reviews = due.filter(id => !isNew(id));
-  const fresh = [...freshToday('c', due.filter(id => isNew(id) && id.startsWith('c:')), NEW_CARDS),
-    ...freshToday('r', due.filter(id => isNew(id) && id.startsWith('r:')), NEW_PROD)];
-  return [...pickDue(reviews, Math.max(0, max - fresh.length)), ...fresh];
-}
-
-// Nouvelles cartes retenues aujourd'hui (gardées dans le jour) : on complète jusqu'au plafond
-// et on rend celles qui restent à voir.
-function freshToday(kind, pool, cap) {
-  const d = today();
-  const list = (d.fresh ||= {})[kind] ||= [];
-  for (const id of pool) {
-    if (list.length >= cap) break;
-    if (!list.includes(id)) list.push(id);
-  }
-  store.save();
-  return list.filter(isNew);
+  return capCards([...prioritize(due, 'c:'), ...prioritize(due, 'r:')]);
 }
 
 export function dueSummary() {
-  const cards = dueIds(CARD_PREFIX).length;
+  // Cartes réellement proposées aujourd'hui : plafonnées à 15 par sens (30 au total).
+  const due = dueIds(CARD_PREFIX);
+  const side = p => Math.min(due.filter(id => id.startsWith(p)).length, Math.max(0, CARDS_PER_SIDE - ((today().cardsDay || {})[p[0]]?.length || 0)));
+  const cards = side('c:') + side('r:');
   const ex = dueIds(['x:']).length;
   return { cards, ex };
 }

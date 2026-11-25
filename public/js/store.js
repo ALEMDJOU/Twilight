@@ -3,7 +3,7 @@
 const DEFAULT_SETTINGS = {
   minutesPerDay: 90,
   vocabTrack: 'int-then-adv', // ou 'parallel'
-  newProverbsPerDay: 5,
+  newProverbsPerDay: 3,
   showFr: true,
   voiceURI: null,
   rate: 0.95,

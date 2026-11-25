@@ -3,6 +3,7 @@ import { h, icon, setMode, pageHeading, staleCheck } from '../ui.js';
 import { store } from '../store.js';
 import { runCards, runExercises } from '../components.js';
 import { dueIds, MASTERED_DAYS } from '../srs.js';
+import { capCards, dueSummary } from '../session.js';
 import { buildListening, runListening, studiedUnits } from '../listening.js';
 import { runWriting } from '../writing.js';
 
@@ -18,7 +19,7 @@ export function reviewView(root, params) {
   root._cleanup = () => holder._cleanup?.();
   if (params[0] === 'cards') {
     root.replaceChildren(page);
-    return runCards(holder, dueIds(['c:', 'r:']), { title: 'Révision des cartes', subtitle: 'Révisions libres', onFinish: done });
+    return runCards(holder, capCards(dueIds(['c:', 'r:'])), { title: 'Révision des cartes', subtitle: 'Révisions libres', onFinish: done });
   }
   if (params[0] === 'ex') {
     root.replaceChildren(page);
@@ -41,12 +42,12 @@ export function reviewView(root, params) {
     const hard = Object.entries(store.state.items).filter(([, it]) => it.lapses > 0).sort((a, b) => b[1].lapses - a[1].lapses).map(([id]) => id);
     const cards = hard.filter(id => !id.startsWith('x:')), ex = hard.filter(id => id.startsWith('x:'));
     return ex.length
-      ? runExercises(holder, ex.slice(0, 20), { title: 'Mes erreurs fréquentes', subtitle: 'Les exercices que tu as le plus ratés', onFinish: () => runCards(holder, cards.slice(0, 30), { title: 'Cartes difficiles', subtitle: 'Mes erreurs fréquentes', onFinish: done }) })
-      : runCards(holder, cards.slice(0, 30), { title: 'Cartes difficiles', subtitle: 'Mes erreurs fréquentes', onFinish: done, emptyText: 'Aucune erreur répétée pour l’instant. Continue comme ça !' });
+      ? runExercises(holder, ex.slice(0, 20), { title: 'Mes erreurs fréquentes', subtitle: 'Les exercices que tu as le plus ratés', onFinish: () => runCards(holder, capCards(cards), { title: 'Cartes difficiles', subtitle: 'Mes erreurs fréquentes', onFinish: done }) })
+      : runCards(holder, capCards(cards), { title: 'Cartes difficiles', subtitle: 'Mes erreurs fréquentes', onFinish: done, emptyText: 'Aucune erreur répétée pour l’instant. Continue comme ça !' });
   }
 
   const items = Object.entries(store.state.items);
-  const cardsDue = dueIds(['c:', 'r:']).length, exDue = dueIds(['x:']).length;
+  const cardsDue = dueSummary().cards, exDue = dueIds(['x:']).length; // cartes : plafond du jour (30)
   const total = items.filter(([id]) => !id.startsWith('x:')).length;
   const mastered = items.filter(([id, it]) => !id.startsWith('x:') && it.interval >= MASTERED_DAYS).length;
   const learning = total - mastered;

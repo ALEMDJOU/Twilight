@@ -17,7 +17,7 @@ export function settingsView(root) {
     h('option', { value: 'parallel', selected: s.vocabTrack === 'parallel' || null }, 'Les deux en alternance'));
 
   const prov = h('select', { id: 'set-prov', onchange: e => { s.newProverbsPerDay = Number(e.target.value); save(); } },
-    [0, 3, 5, 8, 10].map(n => h('option', { value: n, selected: n === s.newProverbsPerDay || null }, String(n))));
+    [0, 1, 2, 3].map(n => h('option', { value: n, selected: n === Math.min(3, s.newProverbsPerDay) || null }, String(n))));
 
   const voiceSel = h('select', { id: 'set-voice', onchange: e => { s.voiceURI = e.target.value || null; save(); speak('Hello! This is my English voice.'); } });
   const fillVoices = () => {
