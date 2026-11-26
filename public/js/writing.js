@@ -66,7 +66,8 @@ const countWords = s => s.trim().split(/\s+/).filter(Boolean).length;
 
 // Mise en page : le sujet reste visible à côté de la zone d'écriture (on reconnaît au lieu de se souvenir),
 // une action principale « Corriger mon texte » (IA), la vérification rapide à côté, les résultats en dessous.
-export async function runWriting(root, { onFinish } = {}) {
+// maxWords : longueur maximale imposée (essay de la séance du jour) ; sinon la longueur conseillée du sujet.
+export async function runWriting(root, { onFinish, maxWords = 0, title = 'Expression écrite', subtitle = '' } = {}) {
   setMode('exercise');
   const words = await wordsToUse();
   loadGrammar().catch(() => {});   // préchargement pendant que tu écris
@@ -104,7 +105,9 @@ export async function runWriting(root, { onFinish } = {}) {
     area.dispatchEvent(new Event('input', { bubbles: true }));   // compteur et brouillon
   };
   // L'IA reçoit le sujet complet : type d'écrit, consigne, questions guides et longueur attendue.
-  const topicText = () => topic ? [`(${KIND_LABELS[topic.kind]}, about ${topic.words} words) ${topic.en}`, ...topic.points.map(p => `- ${p}`)].join('\n') : '';
+  const goalWords = () => maxWords || topic?.words || 150;
+  const tooLong = () => maxWords && countWords(area.value) > maxWords;
+  const topicText = () => topic ? [`(${KIND_LABELS[topic.kind]}, ${maxWords ? `${maxWords} words maximum` : `about ${topic.words} words`}) ${topic.en}`, ...topic.points.map(p => `- ${p}`)].join('\n') : '';
 
   // ---- Zone d'écriture (colonne principale) ----
   const area = h('textarea', { class: 'write-area', rows: 12, spellcheck: 'false', placeholder: 'Write in English…', 'aria-label': 'Ton texte en anglais' });
@@ -114,13 +117,22 @@ export async function runWriting(root, { onFinish } = {}) {
   // Au-delà de MAX_CHARS, l'IA ne lirait pas la fin du texte : le compteur l'annonce avant la correction.
   const chars = h('span', { class: 'write-chars small', 'aria-live': 'polite' });
   const updateCount = () => {
-    const n = countWords(area.value), goal = topic?.words || 150;
+    const n = countWords(area.value), goal = goalWords();
     const ratio = n / goal;
     meterFill.style.width = `${Math.min(100, ratio * 100)}%`;
-    meter.classList.toggle('ok', ratio >= 0.8 && ratio <= 1.4);
-    meter.classList.toggle('long', ratio > 1.4);
+    if (maxWords) {
+      // Limite stricte : bonne longueur entre 60 % et 100 % du maximum, au-delà le texte est trop long.
+      meter.classList.toggle('ok', ratio >= 0.6 && ratio <= 1);
+      meter.classList.toggle('long', ratio > 1);
+      count.classList.toggle('over', ratio > 1);
+      count.textContent = `${n} / ${goal} mots au plus${ratio > 1 ? ` · trop long : retire ${n - goal} mot${n - goal > 1 ? 's' : ''}` : ratio >= 0.6 ? ' · bonne longueur' : ''}`;
+      mainBtn.disabled = !coach.busy && ratio > 1; quickBtn.disabled = ratio > 1; // boutons créés avant le premier appel
+    } else {
+      meter.classList.toggle('ok', ratio >= 0.8 && ratio <= 1.4);
+      meter.classList.toggle('long', ratio > 1.4);
+      count.textContent = `${n} / ${goal} mots${ratio > 1.4 ? ' · un peu long' : ratio >= 0.8 ? ' · bonne longueur' : ''}`;
+    }
     meter.setAttribute('aria-valuemax', String(goal)); meter.setAttribute('aria-valuenow', String(n));
-    count.textContent = `${n} / ${goal} mots${ratio > 1.4 ? ' · un peu long' : ratio >= 0.8 ? ' · bonne longueur' : ''}`;
     const c = area.value.trim().length;
     chars.hidden = c < MAX_CHARS * 0.85;
     chars.classList.toggle('over', c > MAX_CHARS);
@@ -131,7 +143,7 @@ export async function runWriting(root, { onFinish } = {}) {
   const result = h('div', { class: 'feedback', 'aria-live': 'polite' });
   const coach = coachPanel(() => area.value, topicText, { onBusy: busy => {
     mainBtn.replaceChildren(icon(busy ? 'x' : 'check', 18), busy ? 'Arrêter la correction' : 'Corriger mon texte');
-    quickBtn.disabled = busy;
+    quickBtn.disabled = busy || tooLong();
   } });
   const mainBtn = h('button', { class: 'btn primary', type: 'button', 'aria-describedby': 'write-main-note' }, icon('check', 18), 'Corriger mon texte');
   const quickBtn = h('button', { class: 'btn ghost write-quick', type: 'button', 'aria-describedby': 'write-quick-note' }, icon('pencil', 18), 'Vérification rapide');
@@ -185,8 +197,9 @@ export async function runWriting(root, { onFinish } = {}) {
 
   root.replaceChildren(
     h('div', { class: 'runner-head' }, h('div', {},
-      h('h2', {}, 'Expression écrite'),
-      h('p', { class: 'muted small' }, 'Lis le sujet, écris ton texte, puis fais-le corriger.')),
+      subtitle ? h('div', { class: 'eyebrow' }, subtitle) : null,
+      h('h2', {}, title),
+      h('p', { class: 'muted small' }, maxWords ? `Lis le sujet et écris un texte court : ${maxWords} mots au plus. Puis fais-le corriger.` : 'Lis le sujet, écris ton texte, puis fais-le corriger.')),
       onFinish ? h('button', { class: 'btn ghost', type: 'button', onclick: () => onFinish() }, 'Terminer', icon('arrow', 18)) : null),
     h('div', { class: 'write-layout' }, editor, brief),
     h('div', { class: 'write-results' }, result, coach));
@@ -201,6 +214,7 @@ export async function runWriting(root, { onFinish } = {}) {
   // Action principale : la correction complète par l'IA si elle est disponible, sinon Harper.
   const correct = async () => {
     if (coach.busy) return coach.run();   // « Arrêter la correction »
+    if (tooLong()) return;
     const st = await aiStatus();
     if (st.installed && !st.offline) { result.replaceChildren(); coach.run(); }
     else check();
@@ -209,6 +223,7 @@ export async function runWriting(root, { onFinish } = {}) {
   quickBtn.onclick = () => check();
 
   const check = async () => {
+    if (tooLong()) return;
     const text = area.value.trim();
     if (text.split(/\s+/).length < 3) { toast('Écris au moins une phrase complète.'); return area.focus(); }
     quickBtn.disabled = true;

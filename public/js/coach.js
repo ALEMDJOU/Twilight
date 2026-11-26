@@ -18,6 +18,68 @@ const ERRORS = {
 const errorText = m => ERRORS[m] || (/^engine-http-/.test(m) ? ERRORS['engine-busy'] : `L’IA locale n’a pas pu répondre (${m || 'erreur'}).`);
 
 const LEVEL = 'B2';
+
+// Une étape de l'IA : renvoie le texte complet, en appelant onText à chaque morceau reçu.
+// Échec (au lieu d'un texte vide ou tronqué pris pour une vraie correction) si le serveur répond une erreur,
+// si la marque de fin manque (flux coupé) ou si la réponse est vide.
+async function aiStream(body, onText, signal) {
+  const r = await fetch('/api/ai/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (!r.ok) throw new Error((await r.text().catch(() => '')).trim().slice(0, 80) || `HTTP ${r.status}`);
+  const reader = r.body.getReader(), dec = new TextDecoder();
+  let raw = '', frame = 0;
+  const visible = () => raw.replaceAll(END, '');
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    raw += dec.decode(value, { stream: true });
+    if (!frame) frame = requestAnimationFrame(() => { frame = 0; onText(visible()); });
+  }
+  raw += dec.decode();
+  cancelAnimationFrame(frame);
+  if (!raw.endsWith(END)) throw new Error('incomplete');
+  raw = visible();
+  if (!clean(raw)) throw new Error('empty');
+  onText(raw);
+  return raw;
+}
+
+// Note sur 20 affichée en grand (essay et dictée).
+export function noteBadge(n, label) {
+  const cls = n >= 14 ? 'good' : n >= 10 ? 'mid' : 'low';
+  return h('div', { class: 'note20 ' + cls, role: 'img', 'aria-label': `${label} : ${n} sur 20` },
+    h('strong', { 'aria-hidden': 'true' }, String(n).replace('.', ',')), h('span', { 'aria-hidden': 'true' }, '/ 20'), h('small', { 'aria-hidden': 'true' }, label));
+}
+
+// Correction de la dictée par l'IA : une ligne d'explication par phrase et un conseil.
+// La note sur 20 est calculée par l'application (mots justes), l'IA explique les erreurs.
+export function dictationReview(results) {
+  const box = h('section', { class: 'card ai-coach dict-review', 'aria-live': 'polite' });
+  const run = async () => {
+    const st = await aiStatus();
+    if (st.offline || !st.installed) {
+      box.replaceChildren(h('h3', {}, icon('bulb', 18), 'Correction par l’IA'),
+        h('p', { class: 'muted small' }, st.offline ? 'L’IA passe par le serveur Twilight : lance « Lancer Twilight.bat », puis réessaie.'
+          : 'L’IA locale n’est pas installée (npm run setup:ai). Tes erreurs sont surlignées ci-dessus.'));
+      return;
+    }
+    const body = h('div', { class: 'ai-text' }, h('p', { class: 'muted small ai-wait' }, st.running ? 'L’IA lit ta dictée…' : 'L’IA se réveille, puis lit ta dictée… (jusqu’à 1 minute)'));
+    box.replaceChildren(h('h3', {}, icon('bulb', 18), 'Correction par l’IA'), body);
+    const pairs = results.map(r => ({ expected: r.text, given: r.given || '' }));
+    const draw = raw => {
+      const lines = plainText(clean(raw)).split('\n').map(l => l.trim()).filter(Boolean);
+      body.replaceChildren(h('ol', { class: 'dict-notes', lang: 'en' }, lines.filter(l => /^\d+[.)]/.test(l)).map(l => h('li', {}, l.replace(/^\d+[.)]\s*/, '')))),
+        ...lines.filter(l => /^tip\s*:/i.test(l)).map(l => h('p', { class: 'ai-tip', lang: 'en' }, icon('bulb', 16), h('span', {}, l.replace(/^tip\s*:\s*/i, '')))));
+    };
+    try {
+      await aiStream({ stage: 'dictation', text: pairs.map(p => p.given).join('\n') || '-', pairs }, draw);
+      box.append(h('p', { class: 'ai-note' }, 'Qwen3 tourne sur ton PC, hors ligne. Elle peut se tromper : garde un œil critique.'));
+    } catch (e) {
+      body.replaceChildren(h('p', { class: 'small', role: 'alert' }, errorText(e.message)), h('button', { class: 'btn ghost', type: 'button', onclick: run }, 'Réessayer'));
+    }
+  };
+  run();
+  return box;
+}
 // Longueur maximale lue par le serveur (ai.js coupe au-delà) : on la fait respecter ici, avec un message clair.
 export const MAX_CHARS = 4000;
 // Marque de fin envoyée par le serveur quand le modèle a fini normalement (ai.js, END).
@@ -153,29 +215,7 @@ export function coachPanel(getText, getTopic, { onBusy } = {}) {
   const announce = msg => { live.textContent = msg; };
   const setBusy = b => { try { onBusy?.(b); } catch {} };
 
-  // Une étape : renvoie le texte complet, en appelant onText à chaque morceau reçu.
-  // Échec (au lieu d'un texte vide ou tronqué pris pour une vraie correction) si le serveur répond une erreur,
-  // si la marque de fin manque (flux coupé) ou si la réponse est vide.
-  const stream = async (body, onText) => {
-    const r = await fetch('/api/ai/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
-    if (!r.ok) throw new Error((await r.text().catch(() => '')).trim().slice(0, 80) || `HTTP ${r.status}`);
-    const reader = r.body.getReader(), dec = new TextDecoder();
-    let raw = '', frame = 0;
-    const visible = () => raw.replaceAll(END, '');
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      raw += dec.decode(value, { stream: true });
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; onText(visible()); });
-    }
-    raw += dec.decode();
-    cancelAnimationFrame(frame);
-    if (!raw.endsWith(END)) throw new Error('incomplete');
-    raw = visible();
-    if (!clean(raw)) throw new Error('empty');
-    onText(raw);
-    return raw;
-  };
+  const stream = (body, onText) => aiStream(body, onText, ctrl.signal);
 
   const waiting = text => h('p', { class: 'muted small ai-wait' }, text);
   const retryBtn = () => h('button', { class: 'btn ghost ai-retry', type: 'button', onclick: () => panel.run() }, 'Réessayer');
@@ -298,8 +338,13 @@ export function coachPanel(getText, getTopic, { onBusy } = {}) {
         const level = (s.scores || '').match(/level\s*:\s*\**\s*(A1|A2|B1|B2|C1|C2)/i)?.[1];
         const tips = (s.advice || '').split('\n').map(l => l.trim()).filter(l => /^([-–—*•]|\d+[.)])/.test(l)).map(l => l.replace(/^([-–—*•\s]+|\d+[.)]\s*)/, '')).filter(Boolean).slice(0, 3);
         if (s.scores != null) {
-          const short = nWords < 120 && !/\b(email|e-mail|letter|message)\b/i.test(getTopic());
+          const capped = /words maximum/i.test(getTopic());
+          const short = !capped && nWords < 120 && !/\b(email|e-mail|letter|message)\b/i.test(getTopic());
+          const parts = [score(/task\s*:\s*\**\s*(\d)/i), score(/organi[sz]ation\s*:\s*\**\s*(\d)/i), score(/vocabulary\s*:\s*\**\s*(\d)/i), gScore];
+          // Note sur 20 : les trois notes de l'IA (sur 5) + la grammaire (sur 5, calculée).
+          const total = parts.every(Boolean) ? parts.reduce((a, b) => a + b, 0) : 0;
           evalBody.replaceChildren(
+            total ? noteBadge(total, 'Note de l’essay') : null,
             h('div', { class: 'ai-scores' },
               scoreRow('Task (réponse au sujet)', score(/task\s*:\s*\**\s*(\d)/i)),
               scoreRow('Organisation', score(/organi[sz]ation\s*:\s*\**\s*(\d)/i)),

@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="16" fill="#087F75"/>
-  <text x="32" y="47" text-anchor="middle" font-family="'Segoe Script', 'Brush Script MT', cursive" font-size="40" font-style="italic" fill="#FFFFFF">T</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <path fill="#087F75" d="M20 13.5C15.2 10.4 9.6 10 4.5 11.6v19.6c5.1-1.6 10.7-1.2 15.5 1.9z"/>
+  <path fill="#45A3E8" d="M20 13.5c4.8-3.1 10.4-3.5 15.5-1.9v19.6c-5.1-1.6-10.7-1.2-15.5 1.9z"/>
+  <path fill="#20BFA9" d="M20 1.5l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z"/>
 </svg>

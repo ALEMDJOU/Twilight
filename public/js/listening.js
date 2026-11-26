@@ -6,8 +6,9 @@ import { loadUnit, unitMeta, unitList } from './content.js';
 import { speak, cheer } from './tts.js';
 import { normalize } from './check.js';
 import { confetti, pulse } from './fx.js';
-import { pickPraise, pickComfort, sayEnd } from './components.js';
+import { pickPraise, pickComfort, sayEnd, tipLine } from './components.js';
 import { speechAvailable, listen } from './speech.js';
+import { noteBadge, dictationReview } from './coach.js';
 
 /* ---------- Phrases ---------- */
 const plain = s => String(s).replace(/\*\*|==|~~|\*/g, '').replace(/\s+/g, ' ').replace(/ (['’](s|re|ve|ll|d|m|t))/g, '$1').replace(/ ([,.!?;:])/g, '$1').trim();
@@ -125,7 +126,8 @@ function pronView(expected, strict, guided) {
 }
 
 /* ---------- Interface ---------- */
-export function runListening(root, items, { title = 'Écoute et prononciation', subtitle = '', onFinish } = {}) {
+// aiReview : dictée de la séance du jour → note sur 20 et correction par l'IA à la fin.
+export function runListening(root, items, { title = 'Écoute et prononciation', subtitle = '', onFinish, aiReview = false } = {}) {
   setMode('exercise');
   const head = h('div', { class: 'runner-head' }, h('div', {}, h('div', { class: 'eyebrow' }, subtitle), h('h2', {}, title)), h('div', { class: 'runner-count' }));
   const bar = h('div', { class: 'progress' }, h('span'));
@@ -160,6 +162,20 @@ export function runListening(root, items, { title = 'Écoute et prononciation', 
     bar.firstChild.style.width = '100%';
     const pct = Math.round((right / items.length) * 100);
     if (pct >= 80) confetti(pct === 100 ? 1.2 : 0.7);
+    if (aiReview) {
+      // Note sur 20 : part des mots justes de chaque phrase, moins un peu pour les mots en trop.
+      const dict = items.filter(it => it.t === 'dictation');
+      const per = dict.map(it => it.cmp ? Math.max(0, it.cmp.score - 0.1 * it.cmp.extra) : 0);
+      const note = Math.round(per.reduce((a, b) => a + b, 0) / Math.max(1, dict.length) * 40) / 2;
+      if (note >= 16) confetti(note === 20 ? 1.2 : 0.7);
+      stage.replaceChildren(h('div', { class: 'card done-card' },
+        noteBadge(note, 'Note de la dictée'),
+        h('p', { class: 'end-praise' }, sayEnd(note * 5)),
+        h('p', {}, `${right} phrase${right > 1 ? 's' : ''} parfaite${right > 1 ? 's' : ''} sur ${dict.length}.`),
+        onFinish ? h('button', { class: 'btn primary', onclick: () => onFinish({ right, total: items.length }) }, 'Continuer', icon('arrow', 18)) : null),
+        dictationReview(dict.map(it => ({ text: it.text, given: it.given }))));
+      return;
+    }
     stage.replaceChildren(h('div', { class: 'card done-card' },
       h('div', { class: 'big-score' + (pct >= 80 ? ' good' : pct >= 50 ? ' mid' : ' low') }, `${pct} %`),
       h('p', { class: 'end-praise' }, sayEnd(pct)),
@@ -201,11 +217,13 @@ function render(it, onResult, onNext, rt) {
   };
 
   if (it.t === 'dictation') {
-    box.append(h('p', { class: 'ex-instr' }, 'Écoute la phrase et écris-la.'), h('p', { class: 'ex-instr-fr' }, 'Tu peux la réécouter autant de fois que tu veux.'), playButtons(it.text));
+    box.append(h('p', { class: 'ex-instr' }, 'Écoute la phrase et écris-la.'), h('p', { class: 'ex-instr-fr' }, 'Tu peux la réécouter autant de fois que tu veux.'),
+      tipLine('Écoute une fois en entier, puis au ralenti. Écris d’abord les mots importants, puis vérifie les petits mots : a, the, -s, -ed.'), playButtons(it.text));
     const inp = h('input', { class: 'write-input', type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'Écris ce que tu entends…', 'aria-label': 'Phrase entendue, à écrire en anglais' });
     const check = () => {
       if (!inp.value.trim()) return inp.focus();
       const cmp = compareWords(it.text, inp.value);
+      it.given = inp.value; it.cmp = cmp; // gardés pour la note et la correction par l'IA
       const ok = cmp.score === 1 && cmp.extra === 0;
       inp.disabled = true;
       conclude(ok, h('div', {}, ok ? null : h('p', { class: 'small muted' }, `${Math.round(cmp.score * 100)} % des mots trouvés. En rouge, les mots manqués :`), diffView(it.text, cmp)));

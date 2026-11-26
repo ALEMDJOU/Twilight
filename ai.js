@@ -103,6 +103,9 @@ function ensure() {
 // Deux étapes, deux réglages : une correction stricte (température basse), puis un retour de professeur
 // et un essay modèle (température plus haute pour réécrire vraiment). Le modèle (1,7 milliard de paramètres)
 // n'écrit pas d'explications de grammaire, souvent fausses : elles viennent d'une liste vérifiée (mistakes.js).
+// Longueur maximale imposée par le sujet (« 100 words maximum » : essay court de la séance du jour).
+const maxWords = topic => Number(String(topic || '').match(/(\d+) words maximum/i)?.[1]) || 0;
+
 const STAGES = {
   // Mesuré sur 4 essays (32 erreurs connues) : consigne stricte + exemples = 63 %, la meilleure et la plus rapide
   // des stratégies essayées ; le navigateur ajoute ensuite des corrections sûres (mistakes.js, autoFix) → 94 %.
@@ -117,6 +120,17 @@ const STAGES = {
       ['The people is very nice and the life is not expensive.', 'People are very nice and life is not expensive.'],
     ],
     user: text,
+  }),
+  // Dictée : l'élève a écrit ce qu'il a entendu ; l'IA explique chaque erreur (la note est calculée par l'application).
+  dictation: ({ pairs }) => ({
+    temperature: 0.2,
+    max_tokens: 500,
+    system: `You are an English teacher correcting a dictation written by a French learner. Be short, precise and kind. Write in simple English.`,
+    user: `${pairs.map((p, i) => `${i + 1}. Expected: ${p.expected}\n   Learner wrote: ${p.given || '(nothing)'}`).join('\n')}
+
+For each sentence write ONE line starting with its number ("1. ", "2. "…): either "Perfect." or each mistake as "wrong → right (reason)", the reason in 2 to 5 words (spelling, missing plural -s, verb ending, missing word, sounds like another word…). Ignore capital letters and punctuation.
+Then a last line starting with "Tip: " with one tip to hear these mistakes better next time.
+Plain text only, no markdown.`,
   }),
   coach: ({ text, corrected, topic, level }) => ({
     temperature: 0.6,
@@ -144,7 +158,7 @@ Level: A2, B1, B2 or C1
 Exactly three tips, one per line starting with "- ". Each tip must be about THIS essay: how well it answers the task and its guiding questions, its ideas, its structure or its linking words, with a concrete example taken from the essay. Do not give grammar tips.
 
 ### MODEL
-A model answer to THIS task at ${level} level, of the same kind (essay, email, story or description), that answers the guiding questions and uses the learner's ideas when they fit the task. Do not copy the learner's sentences: rewrite them with richer vocabulary, develop each idea with a reason or an example, and add one new relevant idea. Write it in 3 or 4 paragraphs separated by a blank line. Only if the task asks for an email: start with a greeting and end with a friendly closing; otherwise no greeting, no "Dear", no signature. Do not write paragraph titles. Use linking words (However, Moreover, For example, As a result, In conclusion…). About ${Math.max(120, Math.min(260, Math.round(text.split(/\s+/).length * 1.4)))} words.
+A model answer to THIS task at ${level} level, of the same kind (essay, email, story or description), that answers the guiding questions and uses the learner's ideas when they fit the task. Do not copy the learner's sentences: rewrite them with richer vocabulary, develop each idea with a reason or an example, and add one new relevant idea. Write it in ${maxWords(topic) ? '2 or 3' : '3 or 4'} paragraphs separated by a blank line. Only if the task asks for an email: start with a greeting and end with a friendly closing; otherwise no greeting, no "Dear", no signature. Do not write paragraph titles. Use linking words (However, Moreover, For example, As a result, In conclusion…). ${maxWords(topic) ? `At most ${maxWords(topic)} words.` : `About ${Math.max(120, Math.min(260, Math.round(text.split(/\s+/).length * 1.4)))} words.`}
 
 Plain text only: no bold, no asterisks, no markdown.`,
   }),
@@ -157,7 +171,8 @@ async function coach(req, res, body) {
   const stage = STAGES[body.stage] || STAGES.correct;
   if (!text) { res.writeHead(400); return res.end('empty'); }
   const short = (v, n) => String(v || '').slice(0, n);
-  const p = stage({ text, corrected: short(body.corrected || text, 4000), topic: short(body.topic, 800), level: /^(A2|B1|B2|C1)$/.test(body.level) ? body.level : 'B2' });
+  const p = stage({ text, corrected: short(body.corrected || text, 4000), topic: short(body.topic, 800), level: /^(A2|B1|B2|C1)$/.test(body.level) ? body.level : 'B2',
+    pairs: (Array.isArray(body.pairs) ? body.pairs : []).slice(0, 10).map(x => ({ expected: short(x?.expected, 300), given: short(x?.given, 300) })) });
   const fail = (code, msg) => { if (!res.headersSent && !res.destroyed) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(msg); } };
   // L'utilisateur annule (ou quitte la page), même pendant le démarrage du moteur : on arrête aussi la génération.
   let up = null, gone = false;

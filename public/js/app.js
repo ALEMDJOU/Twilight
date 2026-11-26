@@ -9,6 +9,8 @@ import { libraryView, unitView } from './views/library.js';
 import { reviewView } from './views/review.js';
 import { settingsView } from './views/settings.js';
 import { stressView } from './views/stress.js';
+import { BOOKS, unitList } from './content.js';
+import { getPlan, dueSummary } from './session.js';
 
 const ROUTES = {
   '': dashboardView,
@@ -31,22 +33,82 @@ const NAV = [
 
 const main = document.getElementById('main');
 
+// Mise en page type Gmail : colonne de gauche (grand bouton « Séance du jour » + onglets avec compteurs),
+// barre du haut avec menu, logo et recherche. Le menu réduit la colonne aux icônes (choix gardé).
+const NAV_KEY = 'twilight-nav-collapsed';
 function buildNav() {
   const nav = document.getElementById('nav');
-  nav.replaceChildren(h('span', { class: 'nav-pill', 'aria-hidden': 'true' }), ...NAV.map(([r, ic, label]) => h('a', { href: `#/${r}`, 'data-route': r }, icon(ic, 20), h('span', {}, label))));
-  addEventListener('resize', movePill);
+  nav.replaceChildren(...NAV.map(([r, ic, label]) => h('a', { href: `#/${r}`, 'data-route': r, title: label },
+    icon(ic, 20), h('span', { class: 'nav-label' }, label), h('span', { class: 'nav-count' }))));
+  document.getElementById('compose').replaceChildren(icon('play', 22), h('span', { class: 'nav-label' }, 'Séance du jour'));
+  const btn = document.getElementById('menu-toggle');
+  btn.replaceChildren(icon('menu', 22));
+  const setCollapsed = c => {
+    document.body.classList.toggle('nav-collapsed', c);
+    btn.setAttribute('aria-expanded', String(!c));
+    btn.setAttribute('aria-label', c ? 'Agrandir le menu' : 'Réduire le menu');
+    try { localStorage.setItem(NAV_KEY, c ? '1' : ''); } catch { /* stockage indisponible */ }
+  };
+  let saved = false;
+  try { saved = localStorage.getItem(NAV_KEY) === '1'; } catch { /* stockage indisponible */ }
+  setCollapsed(saved);
+  btn.addEventListener('click', () => setCollapsed(!document.body.classList.contains('nav-collapsed')));
+  buildSearch();
 }
 
-// La pastille colorée glisse sous l'onglet actif.
-function movePill() {
-  const pill = document.querySelector('.nav-pill');
-  const a = document.querySelector('#nav a.active');
-  if (!pill) return;
-  if (!a) { pill.style.width = '0'; return; }
-  pill.style.width = `${a.offsetWidth}px`;
-  pill.style.transform = `translateX(${a.offsetLeft}px)`;
+// Recherche (comme la barre de Gmail) : livres et unités par titre ou numéro ; flèches + Entrée au clavier.
+function buildSearch() {
+  const box = document.getElementById('search');
+  const input = h('input', { type: 'search', id: 'search-input', autocomplete: 'off', spellcheck: 'false', placeholder: 'Rechercher une unité ou un livre',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'search-list', 'aria-autocomplete': 'list', 'aria-label': 'Rechercher une unité ou un livre' });
+  const list = h('ul', { id: 'search-list', class: 'search-list', role: 'listbox', 'aria-label': 'Résultats', hidden: true });
+  box.replaceChildren(h('label', { class: 'search-ic', for: 'search-input' }, icon('search', 20)), input, list);
+  let items = [], sel = -1;
+  const norm = t => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const all = () => BOOKS.filter(b => b.key !== 'proverbs').flatMap(b => [{ label: b.title + (b.subtitle ? ' — ' + b.subtitle : ''), meta: 'Livre', href: `#/library/${b.key}` },
+    ...unitList(b.key).filter(u => u.available).map(u => ({ label: u.title, meta: `${b.short} · Unité ${u.n}`, href: `#/unit/${u.id}`, n: String(u.n) }))])
+    .concat([{ label: '150 Common English Proverbs', meta: 'Livre', href: '#/library/proverbs' }]);
+  const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); sel = -1; };
+  const paint = () => [...list.children].forEach((li, k) => { li.setAttribute('aria-selected', String(k === sel)); if (k === sel) input.setAttribute('aria-activedescendant', li.id); });
+  const go = it => { if (!it) return; location.hash = it.href; input.value = ''; close(); input.blur(); };
+  input.addEventListener('input', () => {
+    const q = norm(input.value.trim());
+    if (!q) return close();
+    const words = q.split(/\s+/);
+    items = all().filter(it => words.every(w => norm(it.label + ' ' + it.meta).includes(w) || it.n === w)).slice(0, 8);
+    sel = items.length ? 0 : -1;
+    list.replaceChildren(...(items.length ? items.map((it, k) => h('li', { id: `search-opt-${k}`, role: 'option', onmousedown: e => { e.preventDefault(); go(it); } },
+      h('span', { class: 'search-label' }, it.label), h('span', { class: 'search-meta' }, it.meta)))
+      : [h('li', { class: 'search-empty', role: 'option', 'aria-disabled': 'true' }, 'Aucun résultat')]));
+    list.hidden = false; input.setAttribute('aria-expanded', 'true');
+    paint();
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!items.length) return; e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; paint(); }
+    else if (e.key === 'Enter') { e.preventDefault(); go(items[sel]); }
+    else if (e.key === 'Escape') { input.value = ''; close(); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  // « / » place le curseur dans la recherche (raccourci de Gmail), sauf pendant une saisie.
+  addEventListener('keydown', e => { if (e.key === '/' && !e.target.matches('input, textarea, select, [contenteditable]')) { e.preventDefault(); input.focus(); } });
 }
 
+// Compteurs de la colonne (comme les messages non lus) : étapes restantes du jour, cartes du jour.
+function updateCounts() {
+  const set = (route, n, label) => {
+    const el = document.querySelector(`#nav a[data-route="${route}"] .nav-count`);
+    if (!el) return;
+    el.textContent = n ? String(n) : '';
+    el.setAttribute('aria-label', n ? label : '');
+  };
+  try {
+    const plan = getPlan();
+    const left = plan.steps.filter(st => !st.done).length;
+    set('today', left, `${left} étape${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''}`);
+    const c = dueSummary().cards;
+    set('review', c, `${c} carte${c > 1 ? 's' : ''} aujourd’hui`);
+  } catch { /* contenu pas encore prêt */ }
+}
 
 function updateChrome(route) {
   let label = 'Accueil';
@@ -63,7 +125,7 @@ function updateChrome(route) {
   badge.replaceChildren(icon('flame', 16), h('span', { 'aria-hidden': 'true' }, `${s} jour${s > 1 ? 's' : ''}`), h('span', { class: 'sr-only' }, `Série : ${txt}`));
   badge.title = `Série : ${txt}`;
   badge.removeAttribute('aria-label');
-  requestAnimationFrame(movePill);
+  updateCounts();
 }
 
 async function render() {

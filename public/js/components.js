@@ -114,7 +114,7 @@ function renderTable(t) {
 /* ======================= Exercices ======================= */
 // Lance une série d'exercices. Chaque erreur revient une fois à la fin de la série
 // et l'exercice est replanifié (répétition espacée). Résolve avec { right, total }.
-export function runExercises(root, ids, { title = 'Exercices', subtitle = '', onFinish } = {}) {
+export function runExercises(root, ids, { title = 'Exercices', subtitle = '', onFinish, recap: withRecap = true } = {}) {
   setMode('exercise');
   const queue = ids.map(id => ({ id, retry: false }));
   const total = ids.length;
@@ -141,7 +141,7 @@ export function runExercises(root, ids, { title = 'Exercices', subtitle = '', on
     const ex = exerciseData(id);
     if (!ex) { queue.shift(); return next(); }
     // Petit résumé de la leçon avant de s'exercer, à chaque fois qu'on change d'unité.
-    if (ex.uid !== 'p' && ex.uid !== lastUid) {
+    if (withRecap && ex.uid !== 'p' && ex.uid !== lastUid) {
       lastUid = ex.uid;
       const recap = renderRecap(ex.uid, () => next());
       if (recap) return stage.replaceChildren(recap);
@@ -229,13 +229,53 @@ function normAnswers(ex) {
   return [];
 }
 
+// Petite astuce affichée sous la consigne de chaque exercice : une stratégie, jamais la réponse.
+// D'abord les indices de la phrase (marqueurs de temps, « if »…), sinon une astuce propre au type d'exercice.
+const TIP_MARKERS = [
+  [/\b(yesterday|ago|last (night|week|month|year|summer|monday|friday)|in (19|20)\d\d|when I was)\b/i, '« yesterday », « ago », « last… » : action terminée à un moment passé précis → prétérit (went, did, played).'],
+  [/\b(since|for (two|three|four|five|six|ten|\d+|a long time|ages|years|months|weeks|days))\b/i, '« since » / « for » + durée jusqu’à maintenant → present perfect (have + participe passé), pas le présent.'],
+  [/\b(already|yet|ever|never before|just)\b/i, '« already », « yet », « ever », « just » vont souvent avec le present perfect (have + participe passé).'],
+  [/\bif\b/i, '« if » + présent → will ; « if » + prétérit → would. Jamais « will » ni « would » juste après « if ».'],
+  [/\b(tomorrow|next (week|month|year|weekend)|tonight|in the future)\b/i, 'Futur : « will » pour une décision ou une prédiction, « be going to » ou be + -ing pour un projet déjà prévu.'],
+  [/\b(now|right now|at the moment|currently|look!|listen!)\b/i, '« now », « at the moment » : action en cours → be + verbe-ing.'],
+  [/\b(usually|always|often|every (day|week|morning|year)|sometimes|seldom|rarely)\b/i, 'Habitude (always, usually, every day…) → présent simple ; n’oublie pas le -s avec he / she / it.'],
+];
+const TIP_TYPES = {
+  mcq: 'Lis toute la phrase avant de choisir, puis élimine les réponses impossibles une à une.',
+  gap: 'Regarde les mots juste avant et après le trou : ils indiquent la forme attendue (temps, singulier ou pluriel, préposition).',
+  write: 'Écris une phrase complète, puis relis-la : sujet, verbe et son accord, article, ponctuation.',
+  fix: 'Vérifie d’abord le verbe (temps, -s, forme), puis l’article (a / the / rien) et la préposition.',
+  order: 'Commence par le sujet et le verbe ; les compléments viennent après, le lieu avant le temps.',
+  match: 'Commence par les paires dont tu es sûr : les dernières deviennent évidentes.',
+};
+const TIP_BOOKS = {
+  co: 'Collocations : pense au mot qui va « naturellement » avec l’autre en anglais, pas à la traduction mot à mot du français.',
+  id: 'Expression idiomatique : le sens est imagé ; cherche l’idée générale de la phrase plutôt que le sens de chaque mot.',
+  ip: 'Phrasal verb : la particule donne souvent le sens (up = complètement ou vers le haut, out = vers l’extérieur ou jusqu’au bout, off = départ ou arrêt).',
+};
+export function tipFor(ex) {
+  const text = [ex.q, ex.ctx, ...(ex.words || [])].filter(Boolean).join(' ');
+  if (ex.t === 'gap' && /\([^)]+\)/.test(ex.q || '')) {
+    const m = TIP_MARKERS.find(([re]) => re.test(text));
+    return m ? m[1] : 'Utilise le mot entre parenthèses, mais à la bonne forme : temps du verbe, pluriel, comparatif…';
+  }
+  const m = TIP_MARKERS.find(([re]) => re.test(text));
+  if (m && ['gap', 'fix', 'write', 'mcq'].includes(ex.t) && String(ex.uid).startsWith('g')) return m[1];
+  const book = String(ex.uid).match(/^(co|id|ip)\d/)?.[1];
+  if (book && ex.t !== 'order' && ex.t !== 'match') return TIP_BOOKS[book];
+  if (ex.uid === 'p') return 'Proverbe : retrouve l’image (l’oiseau, la pomme, le chat…) puis le conseil de vie qu’elle donne.';
+  return TIP_TYPES[ex.t] || null;
+}
+export const tipLine = tip => tip ? h('p', { class: 'ex-tip' }, icon('bulb', 14), h('span', {}, h('strong', {}, 'Astuce : '), tip)) : null;
+
 export function renderExercise(ex, retry, onResult, onNext) {
   const box = h('div', { class: 'card exercise' + (retry ? ' retry' : '') });
   if (retry) box.append(h('div', { class: 'retry-badge' }, 'Deuxième essai — tu l’avais manqué'));
   box.append(h('div', { class: 'ex-top' }, h('div', { class: 'ex-source' }, ex.source), ex.uid !== 'p' ? inlineRecap(ex.uid) : null));
   const [instr, instrFr] = ex.instr ? [ex.instr, ex.instrFr] : defaultInstr(ex);
   box.append(h('p', { class: 'ex-instr' }, instr),
-    instrFr && frOn() ? h('p', { class: 'ex-instr-fr' }, instrFr) : null);
+    instrFr && frOn() ? h('p', { class: 'ex-instr-fr' }, instrFr) : null,
+    tipLine(tipFor(ex)));
   if (ex.ctx) box.append(h('p', { class: 'ex-ctx', html: rich(ex.ctx) }));
 
   const feedback = h('div', { class: 'feedback', 'aria-live': 'polite' });

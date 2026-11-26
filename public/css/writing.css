@@ -11,10 +11,10 @@
 .write-meter { flex: 1; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .write-meter > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--ink-2); opacity: .45; transition: width .3s var(--ease), background .3s; }
 .write-meter.ok > span { background: var(--green); opacity: 1; }
-.write-meter.long > span { background: var(--amber, #E0A23B); opacity: 1; }
+.write-meter.long > span { background: var(--amber); opacity: 1; }
 .write-count { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .write-chars { color: var(--ink-2); font-variant-numeric: tabular-nums; margin-top: -.4rem; }
-.write-chars.over { color: var(--red); font-weight: 650; }
+.write-chars.over, .write-count.over { color: var(--red); font-weight: 650; }
 .write-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .6rem 1rem; }
 /* Deux actions de même poids : le bouton et sa durée dessous. */
 .write-action { display: grid; gap: .3rem; justify-items: start; }

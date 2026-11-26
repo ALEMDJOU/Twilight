@@ -2,18 +2,18 @@
 // Répartition fondée sur la recherche (Dunlosky et al., 2013 ; Roediger & Karpicke, 2006 ; Cepeda et al., 2006) :
 //   40 % flashcards en répétition espacée, 40 % exercices (récupération active), 20 % leçons.
 import { store, today, dayKey } from './store.js';
-import { nextUnit, loadUnit, unitCached, cardIds, exerciseIds, proverbExerciseIds, getProverbs, unitMeta } from './content.js';
+import { nextUnit, loadUnit, cardIds, exerciseIds, proverbExerciseIds, getProverbs, unitMeta } from './content.js';
 import { dueIds, addItem, pickDue } from './srs.js';
 
 export const SPLIT = { cards: 0.4, exercise: 0.4, lesson: 0.2 };
 // Durées moyennes estimées, servent à doser la séance.
-const SEC_PER_CARD = 12, SEC_PER_EXERCISE = 45, MIN_PER_LESSON = 9;
-// Exercices d'une unité (médiane des livres) quand l'unité n'est pas encore chargée.
-const EX_PER_UNIT = 22;
+const SEC_PER_CARD = 12;
 // Plafonds par jour du calendrier (séances passées reprises comprises) :
 //   3 proverbes au plus ; 30 cartes au plus, toutes séances confondues (révisions, nouvelles, proverbes) :
 //   15 anglais → français (c:) et 15 français → anglais (r:).
 export const MAX_PROVERBS_DAY = 3;
+// Séance : 20 questions au plus par série d'exercices, dictée de 5 phrases, essay de 100 mots au plus.
+export const MAX_QUESTIONS = 20, DICTATION = 5, ESSAY_WORDS = 100;
 export const CARDS_PER_SIDE = 15;
 const NEW_MIN = 5; // places gardées pour les nouvelles cartes de chaque sens, pour continuer à avancer
 export const proverbsPerDay = () => Math.max(0, Math.min(MAX_PROVERBS_DAY, Number(store.state.settings.newProverbsPerDay) || 0));
@@ -22,13 +22,6 @@ const bookOf = uid => unitMeta(uid)?.book?.key;
 export function budgets() {
   const m = store.state.settings.minutesPerDay;
   return { cards: m * SPLIT.cards * 60, exercise: m * SPLIT.exercise * 60, lesson: m * SPLIT.lesson * 60 };
-}
-
-// Le créneau « vocabulaire » alterne entre le vocabulaire et les collocations (deux livres complémentaires).
-function vocabBook(i) {
-  const track = store.state.settings.vocabTrack;
-  const cycle = track === 'parallel' ? ['vocab_int', 'collocations', 'idioms', 'vocab_adv', 'idioms_pv'] : ['vocab_int', 'collocations', 'idioms', 'idioms_pv'];
-  return cycle[i % cycle.length];
 }
 
 // Séances des jours précédents (14 derniers jours) qui ne sont pas terminées : on peut les reprendre.
@@ -49,14 +42,10 @@ function reservedUnits() {
   return out;
 }
 
-// Livres actifs : chaque séance quotidienne contient une unité de chacun d'eux.
-// Vocabulaire avancé : en parallèle, ou à la place de l'intermédiaire quand celui-ci est terminé.
-export function activeBooks() {
-  const books = ['grammar', 'vocab_int', 'collocations', 'idioms', 'idioms_pv'];
-  if (store.state.settings.vocabTrack === 'parallel') books.splice(2, 0, 'vocab_adv');
-  else if (!nextUnit('vocab_int')) books[1] = 'vocab_adv';
-  return books;
-}
+// Livres de la séance quotidienne : une unité de chacun. Le vocabulaire avancé n'y figure pas
+// (il reste accessible dans la bibliothèque).
+const DAILY_BOOKS = ['grammar', 'vocab_int', 'collocations', 'idioms', 'idioms_pv'];
+export function activeBooks() { return DAILY_BOOKS; }
 
 // Une unité (la suivante non étudiée) de chaque livre actif ; un livre terminé est simplement sauté.
 function pickUnits(exclude = []) {
@@ -71,64 +60,55 @@ function pickUnits(exclude = []) {
 
 // Jour dont on joue la séance : aujourd'hui, ou un jour passé repris.
 export function dayRecord(key) { return key ? store.state.days[key] : today(); }
-export function planFor(key) { return key ? store.state.days[key]?.plan || null : getPlan(); }
-
-// Exercices réels d'une unité (faits, chargés, ou estimation).
-function exercisesOf(uid) {
-  return store.state.units[uid]?.total ?? unitCached(uid)?.exercises?.length ?? EX_PER_UNIT;
+export function planFor(key) {
+  if (!key) return getPlan();
+  const p = store.state.days[key]?.plan;
+  return p?.units ? migrate(p, false) : p || null;
 }
 
-// Places de révision mélangée après n leçons totalisant `unitEx` exercices.
-// Le temps de leçon non utilisé (moins de nouvelles unités) va aux révisions.
-function reviewRoom(n, unitEx) {
-  const b = budgets();
-  const free = Math.max(0, b.lesson - n * MIN_PER_LESSON * 60);
-  return Math.max(8, Math.round((b.exercise + free - unitEx * SEC_PER_EXERCISE) / SEC_PER_EXERCISE));
-}
+
 
 const unitSteps = uid => [{ type: 'lesson', uid, done: false }, { type: 'unit-ex', uid, done: false }];
 
+// Étapes fixes après les unités : révision mélangée, dictée, essay, proverbes, cartes.
+const TAIL = ['review-ex', 'dictation', 'essay', 'proverbs', 'cards'];
+
 export function getPlan() {
   const d = today();
-  if (d.plan?.units) {
-    const plan = d.plan;
-    // Séance déjà créée : on ajoute les livres qui manquent (sans toucher aux étapes faites).
-    const have = new Set(plan.units.map(bookOf));
-    const missing = pickUnits(plan.units).filter(uid => !have.has(bookOf(uid)));
-    if (missing.length && !plan.steps.every(st => st.done)) {
-      const at = plan.steps.findIndex(st => st.type === 'review-ex');
-      plan.steps.splice(at < 0 ? plan.steps.length : at, 0, ...missing.flatMap(unitSteps));
-      plan.units.push(...missing);
-      store.save();
-    }
-    return withListening(plan);
-  }
+  if (d.plan?.units) return migrate(d.plan, true);
   const warmDone = d.plan?.steps?.[0]?.done || false;
   const units = pickUnits();
-  const steps = [{ type: 'warmup', done: warmDone }, ...units.flatMap(unitSteps)];
-  steps.push({ type: 'review-ex', done: false });
-  steps.push({ type: 'listening', done: false });
-  steps.push({ type: 'stress', done: false });
-  steps.push({ type: 'proverbs', done: false });
-  steps.push({ type: 'cards', done: false });
+  const steps = [{ type: 'warmup', done: warmDone }, ...units.flatMap(unitSteps), ...TAIL.map(type => ({ type, done: false }))];
   d.plan = { minutes: store.state.settings.minutesPerDay, units, steps, created: Date.now() };
   store.save();
   return d.plan;
 }
 
-// Les séances créées avant l'ajout de l'écoute reçoivent l'étape juste avant les proverbes.
-function withListening(plan) {
-  if (!plan.steps.some(s => s.type === 'listening') && !plan.steps.every(s => s.done)) {
-    const at = plan.steps.findIndex(s => s.type === 'proverbs');
-    plan.steps.splice(at < 0 ? plan.steps.length : at, 0, { type: 'listening', done: false });
-    store.save();
+// Séance déjà créée (aujourd'hui ou reprise) : on la met au format actuel sans toucher aux étapes faites.
+//  - retire l'écoute, l'accent tonique et les unités de vocabulaire avancé pas encore faites ;
+//  - ajoute la dictée et l'essay s'ils manquent ;
+//  - pour aujourd'hui seulement, ajoute une unité des livres qui manquent.
+function migrate(plan, isToday) {
+  if (plan.steps.every(st => st.done)) return plan;
+  const before = JSON.stringify(plan.steps);
+  const dropUid = uid => !DAILY_BOOKS.includes(bookOf(uid));
+  plan.steps = plan.steps.filter(st => st.done || !(st.type === 'listening' || st.type === 'stress' || (st.uid && dropUid(st.uid))));
+  plan.units = plan.units.filter(uid => !dropUid(uid) || plan.steps.some(st => st.uid === uid));
+  for (const type of ['dictation', 'essay']) {
+    if (plan.steps.some(st => st.type === type)) continue;
+    const at = plan.steps.findIndex(st => st.type === 'proverbs');
+    plan.steps.splice(at < 0 ? plan.steps.length : at, 0, { type, done: false });
   }
-  // Idem pour l'accent tonique.
-  if (!plan.steps.some(s => s.type === 'stress') && !plan.steps.every(s => s.done)) {
-    const at = plan.steps.findIndex(s => s.type === 'proverbs');
-    plan.steps.splice(at < 0 ? plan.steps.length : at, 0, { type: 'stress', done: false });
-    store.save();
+  if (isToday) {
+    const have = new Set(plan.units.map(bookOf));
+    const missing = pickUnits(plan.units).filter(uid => !have.has(bookOf(uid)));
+    if (missing.length) {
+      const at = plan.steps.findIndex(st => st.type === 'review-ex');
+      plan.steps.splice(at < 0 ? plan.steps.length : at, 0, ...missing.flatMap(unitSteps));
+      plan.units.push(...missing);
+    }
   }
+  if (JSON.stringify(plan.steps) !== before) store.save();
   return plan;
 }
 
@@ -139,9 +119,12 @@ export function stepInfo(step) {
     case 'warmup': return { title: 'Échauffement', desc: 'Révise les cartes du jour avant d’apprendre du neuf.', method: 'cards', icon: 'cards' };
     case 'lesson': { const m = unitMeta(step.uid); return { title: `Leçon — ${m.title}`, desc: `${m.book.short} · Unité ${m.n}`, method: 'lesson', icon: 'book' }; }
     case 'unit-ex': { const m = unitMeta(step.uid); return { title: `Exercices — ${m.title}`, desc: `Pratique immédiate de l’unité ${m.n}`, method: 'exercise', icon: 'pencil' }; }
-    case 'review-ex': return { title: 'Révision mélangée', desc: 'Exercices des unités passées, mélangés pour mieux retenir.', method: 'exercise', icon: 'target' };
-    case 'listening': return { title: 'Écoute et prononciation', desc: 'Dictées, compréhension et phrases à répéter à voix haute.', method: 'exercise', icon: 'sound' };
-    case 'stress': return { title: 'Accent tonique', desc: 'Choisis la syllabe à accentuer dans 10 mots.', method: 'exercise', icon: 'sound' };
+    case 'review-ex': return { title: 'Révision mélangée', desc: `${MAX_QUESTIONS} exercices au plus des unités passées, directement.`, method: 'exercise', icon: 'target' };
+    case 'dictation': return { title: 'Dictée', desc: `Écoute et écris ${DICTATION} phrases de tes leçons.`, method: 'exercise', icon: 'sound' };
+    case 'essay': return { title: 'Essay', desc: `Un court texte sur un sujet : ${ESSAY_WORDS} mots au plus.`, method: 'exercise', icon: 'pencil' };
+    // Anciennes étapes (séances déjà terminées avant le changement).
+    case 'listening': return { title: 'Écoute et prononciation', desc: '', method: 'exercise', icon: 'sound' };
+    case 'stress': return { title: 'Accent tonique', desc: '', method: 'exercise', icon: 'sound' };
     case 'proverbs': return { title: 'Proverbes du jour', desc: `${proverbsPerDay()} nouveaux proverbes à découvrir (au plus ${MAX_PROVERBS_DAY} par jour).`, method: 'cards', icon: 'quote' };
     case 'cards': return { title: 'Flashcards', desc: 'Nouvelles cartes des leçons du jour et révisions restantes.', method: 'cards', icon: 'cards' };
   }
@@ -208,12 +191,27 @@ export function warmupCards() {
 
 export async function unitExercises(uid) {
   const unit = await loadUnit(uid);
-  return exerciseIds(uid, unit);
+  return usefulExercises(exerciseIds(uid, unit), unit.exercises || []);
+}
+
+// Au plus MAX_QUESTIONS exercices d'une unité, les plus utiles : la production (écrire, corriger, compléter,
+// remettre dans l'ordre) avant la reconnaissance (QCM, associations), au moins un exemple de chaque type,
+// dans l'ordre du livre (progression de l'unité).
+const USEFUL = { write: 4, fix: 4, gap: 3, order: 2, mcq: 1, match: 1 };
+function usefulExercises(ids, exs) {
+  if (ids.length <= MAX_QUESTIONS) return ids;
+  const idx = ids.map((_, i) => i);
+  const keep = new Set();
+  for (const t of Object.keys(USEFUL)) { const i = idx.find(k => exs[k]?.t === t); if (i != null) keep.add(i); }
+  // Puis par utilité ; à égalité, un exercice sur deux d'abord pour couvrir toute l'unité.
+  const rest = idx.filter(i => !keep.has(i)).sort((a, b) => (USEFUL[exs[b]?.t] || 0) - (USEFUL[exs[a]?.t] || 0) || (a % 2) - (b % 2) || a - b);
+  for (const i of rest) { if (keep.size >= MAX_QUESTIONS) break; keep.add(i); }
+  return [...keep].sort((a, b) => a - b).map(i => ids[i]);
 }
 
 export function reviewExercises(plan = getPlan()) {
   // Budget calculé sur le vrai nombre d'exercices des unités du jour.
-  const max = reviewRoom(plan.units.length, plan.units.reduce((s, uid) => s + exercisesOf(uid), 0));
+  const max = MAX_QUESTIONS;
   const todays = new Set(plan.units);
   const due = dueIds(['x:']).filter(id => !todays.has(id.split(':')[1]));
   // On choisit d'abord (erreurs récentes + plus en retard), puis on mélange.

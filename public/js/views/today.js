@@ -1,12 +1,12 @@
-// Séance du jour : enchaîne les étapes du plan (révisions → leçon → exercices → révision mélangée → proverbes → cartes).
+// Séance du jour : révisions → une unité de chaque livre (leçon + exercices) → révision mélangée → dictée → essay → proverbes → cartes.
 import { h, icon, setMode, fmtMin, speakBtn, rich, staleCheck } from '../ui.js';
 import { store, today } from '../store.js';
 import { loadUnit, unitMeta, getProverbs } from '../content.js';
 import { renderLesson, runExercises, runCards, lessonAnchors } from '../components.js';
 import { confetti } from '../fx.js';
 import { buildListening, runListening } from '../listening.js';
-import { runStressQuiz, dailyStressWords } from './stress.js';
-import { planFor, dayRecord, pendingDays, stepInfo, markLessonDone, markUnitExercises, warmupCards, unitExercises, reviewExercises, introduceProverbs, remainingCards } from '../session.js';
+import { runWriting } from '../writing.js';
+import { planFor, dayRecord, pendingDays, stepInfo, DICTATION, ESSAY_WORDS, markLessonDone, markUnitExercises, warmupCards, unitExercises, reviewExercises, introduceProverbs, remainingCards } from '../session.js';
 
 const fmtDay = k => new Date(k + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -108,14 +108,14 @@ export function todayView(root, params) {
         main.replaceChildren(h('div', { class: 'card done-card' }, h('h2', {}, info.title),
           h('p', {}, 'Pas encore d’exercices anciens à revoir : ils reviendront dans les prochains jours.'),
           h('button', { class: 'btn primary', onclick: () => complete(i) }, 'Continuer', icon('arrow', 18))));
-      } else runExercises(main, ids, { title: info.title, subtitle: sub, onFinish: () => complete(i) });
-    } else if (step.type === 'listening') {
+      } else runExercises(main, ids, { title: info.title, subtitle: sub, recap: false, onFinish: () => complete(i) }); // directement, sans rappel de la notion
+    } else if (step.type === 'dictation') {
       main.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Préparation des phrases…')));
-      const items = await buildListening();
+      const items = await buildListening({ dictation: DICTATION, choice: 0, speaking: 0 });
       if (gone()) return;
-      runListening(main, items, { title: info.title, subtitle: sub, onFinish: () => complete(i) });
-    } else if (step.type === 'stress') {
-      runStressQuiz(main, dailyStressWords(), { title: info.title, subtitle: sub, listenFirst: false, onFinish: () => complete(i) });
+      runListening(main, items, { title: info.title, subtitle: sub, aiReview: true, onFinish: () => complete(i) });
+    } else if (step.type === 'essay') {
+      await runWriting(main, { maxWords: ESSAY_WORDS, title: info.title, subtitle: sub, onFinish: () => complete(i) });
     } else if (step.type === 'proverbs') {
       setMode('lesson');
       const ids = introduceProverbs(dayRec);

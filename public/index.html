@@ -9,7 +9,6 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/fraunces-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/great-vibes-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/writing.css">
   <script>
@@ -19,14 +18,21 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/" aria-label="Twilight, accueil">Twilight</a>
-    <nav id="nav" aria-label="Navigation principale"></nav>
+    <button id="menu-toggle" class="icon-btn" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Réduire le menu"></button>
+    <a class="brand" href="#/" aria-label="Twilight, accueil"><svg class="brand-mark" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true" focusable="false"><path class="bm-left" d="M20 13.5C15.2 10.4 9.6 10 4.5 11.6v19.6c5.1-1.6 10.7-1.2 15.5 1.9z"/><path class="bm-right" d="M20 13.5c4.8-3.1 10.4-3.5 15.5-1.9v19.6c-5.1-1.6-10.7-1.2-15.5 1.9z"/><path class="bm-star" d="M20 1.5l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z"/></svg><span class="brand-name">Twilight</span></a>
+    <div id="search" class="search" role="search"></div>
     <div id="streak" class="streak-badge" aria-label="Série de jours"></div>
     <button id="theme-toggle" class="theme-toggle" type="button"></button>
   </header>
-  <main id="main" tabindex="-1">
-    <div id="loading" class="loading"><div class="loading-sun"></div>Chargement de Twilight…</div>
-  </main>
+  <div class="shell">
+    <aside id="sidebar" class="sidebar" aria-label="Menu">
+      <a class="compose" href="#/today" id="compose"></a>
+      <nav id="nav" aria-label="Navigation principale"></nav>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div id="loading" class="loading"><div class="loading-sun"></div>Chargement de Twilight…</div>
+    </main>
+  </div>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
